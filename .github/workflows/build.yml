@@ -19,11 +19,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Keep the same signing key between builds
+      - name: Restore signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: sfm-color-signing-key
+          path: ~/.sfm-signing
+          key: sfm-signing-key-v1
+
+      - name: Create signing key on first build
+        run: |
+          if [ ! -f ~/.sfm-signing/sfm.jks ]; then
+            mkdir -p ~/.sfm-signing
+            keytool -genkeypair -keystore ~/.sfm-signing/sfm.jks -alias sfm -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass android -keypass android -dname "CN=SFM Color, O=SFM, C=KR"
+          fi
+          echo "SFM_KEYSTORE=$HOME/.sfm-signing/sfm.jks" >> "$GITHUB_ENV"
+          keytool -list -keystore ~/.sfm-signing/sfm.jks -storepass android | grep -i fingerprint
 
       - uses: gradle/actions/setup-gradle@v4
         with:

@@ -4,6 +4,8 @@ plugins {
 }
 
 val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+// Signing key kept by the GitHub workflow outside the repository (see .github/workflows/build.yml).
+val keystorePath: String? = System.getenv("SFM_KEYSTORE")
 
 android {
     namespace = "kr.sfm.color"
@@ -17,12 +19,21 @@ android {
         versionName = "0.1.$buildNumber"
     }
 
+    signingConfigs {
+        if (keystorePath != null) {
+            create("sfm") {
+                storeFile = file(keystorePath)
+                storePassword = "android"
+                keyAlias = "sfm"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the build machine's debug key, which the workflow keeps in its cache
-            // so every new APK installs over the previous one. No key is stored in the repository.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (keystorePath != null) signingConfigs.getByName("sfm") else signingConfigs.getByName("debug")
         }
     }
 
