@@ -39,13 +39,15 @@ import kr.sfm.color.color.Calibration
 import kr.sfm.color.color.CardTargets
 
 private val THREE_AREAS = listOf(Roi(0.2, 0.5, 0.17), Roi(0.5, 0.5, 0.17), Roi(0.8, 0.5, 0.17))
+private val TWO_AREAS = listOf(Roi(0.3, 0.5, 0.2), Roi(0.7, 0.5, 0.2))
 private val CENTER_AREA = listOf(Roi(0.5, 0.5, 0.2))
-private val STEP_NAMES = listOf("블랙", "그레이", "화이트")
+private val THREE_NAMES = listOf("블랙", "그레이", "화이트")
+private val TWO_NAMES = listOf("그레이", "화이트")
 
 @Composable
 fun CalibrateScreen(model: AppModel, onHelp: (Help) -> Unit) {
     val current by model.calibration.collectAsState()
-    var method by remember { mutableIntStateOf(1) } // 0 gray, 1 three
+    var method by remember { mutableIntStateOf(1) } // 0 gray, 1 gray+white, 2 three
     var oneShot by remember { mutableStateOf(true) }
     val samples = remember { mutableStateListOf<AppModel.PatchSample>() }
     var busy by remember { mutableStateOf(false) }
@@ -55,12 +57,19 @@ fun CalibrateScreen(model: AppModel, onHelp: (Help) -> Unit) {
 
     fun reset() { samples.clear(); draft = null; error = null }
 
-    val areas = if (method == 1 && oneShot) THREE_AREAS else CENTER_AREA
+    val names = if (method == 2) THREE_NAMES else if (method == 1) TWO_NAMES else listOf("그레이")
+    val needed = names.size
+    val areas = when {
+        method == 0 || !oneShot -> CENTER_AREA
+        method == 1 -> TWO_AREAS
+        else -> THREE_AREAS
+    }
     val stepText = when {
         method == 0 -> "18% 그레이카드를 측정 박스에 꽉 차게 맞춰 주세요."
+        oneShot && method == 1 -> "그레이·화이트 카드를 원단 놓을 자리에 나란히 두고, 두 박스에 한 장씩 들어오게 맞춰 주세요. 순서는 상관없어요."
         oneShot -> "블랙·그레이·화이트 카드를 원단 놓을 자리에 나란히 두고, 세 박스에 한 장씩 들어오게 맞춰 주세요. 순서는 상관없어요."
-        samples.size < 3 -> "${STEP_NAMES[samples.size]} 카드를 측정 박스에 맞추고 [측정]을 눌러 주세요. (${samples.size + 1}/3)"
-        else -> "세 장 모두 측정했어요."
+        samples.size < needed -> "${names[samples.size]} 카드를 측정 박스에 맞추고 [측정]을 눌러 주세요. (${samples.size + 1}/$needed)"
+        else -> "모두 측정했어요."
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -73,18 +82,21 @@ fun CalibrateScreen(model: AppModel, onHelp: (Help) -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Segmented(listOf("그레이 1점", "블랙·그레이·화이트"), method) { method = it; reset() }
+            Segmented(listOf("그레이 1점", "그레이·화이트", "3점"), method) { method = it; reset() }
             if (method == 1) {
-                Segmented(listOf("한 번에 (3장 나란히)", "하나씩"), if (oneShot) 0 else 1) { oneShot = it == 0; reset() }
+                Text("블랙 카드에 광택이 있으면 이 방식을 추천해요. 블랙 없이 그레이와 화이트로 맞춰요.", color = C.sub, fontSize = 11.sp)
+            }
+            if (method != 0) {
+                Segmented(listOf(if (method == 1) "한 번에 (2장 나란히)" else "한 번에 (3장 나란히)", "하나씩"), if (oneShot) 0 else 1) { oneShot = it == 0; reset() }
             }
             CameraPreview(model.camera, Modifier.fillMaxWidth()) {
                 RoiOverlay(areas, editable = false)
             }
             Text(stepText, color = C.sub2, fontSize = 13.sp)
 
-            if (samples.isNotEmpty() && draft == null && !oneShot && method == 1) {
+            if (samples.isNotEmpty() && draft == null && !oneShot && method != 0) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    samples.forEachIndexed { i, _ -> Pill("${STEP_NAMES[i]} ✓", Tone.OK) }
+                    samples.forEachIndexed { i, _ -> Pill("${names[i]} ✓", Tone.OK) }
                 }
             }
 
@@ -103,12 +115,11 @@ fun CalibrateScreen(model: AppModel, onHelp: (Help) -> Unit) {
                     }
                 }
             } else {
-                val needed = if (method == 1 && !oneShot) 3 else 1
                 PrimaryButton(if (busy) "측정 중…" else "측정", Modifier.fillMaxWidth(), enabled = !busy) {
                     busy = true; error = null
                     scope.launch {
                         val got = model.samplePatches(areas)
-                        if (method == 1 && !oneShot) samples += got.first() else { samples.clear(); samples += got }
+                        if (method != 0 && !oneShot) samples += got.first() else { samples.clear(); samples += got }
                         if (samples.size >= needed) {
                             val (c, err) = model.buildCalibration(samples.toList())
                             draft = c; error = err
@@ -158,7 +169,7 @@ private fun CheckCard(c: Calibration) {
                 Text("L* %.1f (목표 %.0f) · a* %.1f · b* %.1f · ΔE %.1f".format(p.lab.l, p.targetL, p.lab.a, p.lab.b, p.deltaE), color = C.sub2, fontFamily = Mono, fontSize = 11.sp)
             }
         }
-        if (c.kind == CalKind.THREE) {
+        if (c.kind != CalKind.GRAY1) {
             Text("무채색(밝기·회색) 정확도만 확인한 결과예요. 유채색 확인은 정답 값이 있는 컬러체커가 필요해요.", color = C.sub, fontSize = 11.sp)
         }
         if (!good) Text("a*·b*가 크면 조명이 섞였거나 반사가 있는 경우가 많아요. 조건을 확인하고 다시 해 보세요.", color = C.warn, fontSize = 12.sp)

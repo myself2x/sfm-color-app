@@ -54,9 +54,10 @@ data class RgbFit(val r: ChannelFit, val g: ChannelFit, val b: ChannelFit) {
     }
 }
 
-enum class CalKind(val label: String) {
-    GRAY1("그레이 1점"),
-    THREE("블랙·그레이·화이트 3점"),
+enum class CalKind(val label: String, val short: String) {
+    GRAY1("그레이 1점", "1점"),
+    TWO("그레이·화이트 2점", "2점"),
+    THREE("블랙·그레이·화이트 3점", "3점"),
 }
 
 /** Known values of the user's neutral cards, as CIE L*. */

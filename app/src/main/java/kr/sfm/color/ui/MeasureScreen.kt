@@ -69,7 +69,7 @@ fun MeasureHeader(model: AppModel, onCalibrate: () -> Unit, onCamera: () -> Unit
         when {
             cal == null -> Pill("보정 필요", Tone.BAD, dot = true, onClick = onCalibrate)
             Warn.CAL_CHANGED in w || Warn.CAL_OLD in w -> Pill("다시 보정", Tone.WARN, dot = true, onClick = onCalibrate)
-            else -> Pill((if (cal!!.kind == kr.sfm.color.color.CalKind.THREE) "3점" else "1점") + " 보정 · ΔE %.1f".format(cal!!.meanCheckDeltaE), Tone.OK, dot = true, onClick = onCalibrate)
+            else -> Pill(cal!!.kind.short + " 보정 · ΔE %.1f".format(cal!!.meanCheckDeltaE), Tone.OK, dot = true, onClick = onCalibrate)
         }
         val manual = settings.manualExposure && model.info.manualSensor
         val iso = if (manual) settings.iso else meta.iso
@@ -101,16 +101,24 @@ private fun LiveTab(model: AppModel, onHelp: (Help) -> Unit) {
     val phase by model.phase.collectAsState()
     val result by model.result.collectAsState()
     val auto by model.autoMeasure.collectAsState()
+    val phoneAuto by model.phoneAuto.collectAsState()
+    DisposableEffect(Unit) { onDispose { model.setPhoneAuto(false) } }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CameraPreview(model.camera, Modifier.fillMaxWidth()) {
+        Segmented(listOf("정밀 측정 (보정)", "폰 자동"), if (phoneAuto) 1 else 0) { model.setPhoneAuto(it == 1) }
+        if (phoneAuto) {
+            Text("폰 카메라 앱처럼 노출·화이트밸런스·색 처리를 폰이 자동으로 해요. 보정은 쓰지 않고, 기록에 '폰 자동'으로 따로 표시돼요.",
+                color = C.sub, fontSize = 11.sp)
+        }
+        // A bit narrower than the screen so the readout and buttons fit without scrolling.
+        CameraPreview(model.camera, Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally)) {
             RoiOverlay(listOf(roi), editable = true, onChange = { model.setRoi(it) })
             Row(Modifier.align(Alignment.TopEnd).padding(10.dp)) {
                 when (phase) {
-                    Phase.CAPTURING -> Pill("RAW 측정 중…", Tone.BLUE)
-                    Phase.RESULT -> Pill(if (result?.raw == true) "RAW 측정값" else "측정값", Tone.OK, dot = true)
+                    Phase.CAPTURING -> Pill(if (phoneAuto) "측정 중…" else "RAW 측정 중…", Tone.BLUE)
+                    Phase.RESULT -> Pill(if (result?.raw == true) "RAW 측정값" else if (phoneAuto) "폰 자동 측정값" else "측정값", Tone.OK, dot = true)
                     Phase.LIVE -> if ((live?.stability ?: 0f) >= 1f) Pill("안정됨", Tone.OK, dot = true) else Pill("미리보기")
                 }
             }
@@ -131,7 +139,7 @@ private fun LiveTab(model: AppModel, onHelp: (Help) -> Unit) {
 
         val r = result
         if (r != null && phase == Phase.RESULT) {
-            ReadoutCard(r.lab, r.hex, r.name, if (r.raw) "RAW · ${r.frames}장 평균" else "미리보기 ${r.frames}프레임 평균", r.warnings, onHelp)
+            ReadoutCard(r.lab, r.hex, r.name, if (r.raw) "RAW · ${r.frames}장 평균" else if (phoneAuto) "폰 자동 · ${r.frames}프레임 평균" else "미리보기 ${r.frames}프레임 평균", r.warnings, onHelp)
         } else live?.let {
             ReadoutCard(it.lab, it.hex, kr.sfm.color.color.KsColorName.of(it.lab), "미리보기 (확정 전)", emptyList(), onHelp, dim = true)
         }
@@ -149,7 +157,7 @@ private fun LiveTab(model: AppModel, onHelp: (Help) -> Unit) {
         PrimaryButton("기록에 저장", Modifier.fillMaxWidth(), enabled = r != null && phase == Phase.RESULT) {
             r?.let { model.saveResult("실시간", it); model.resetToLive() }
         }
-        if (model.calibration.collectAsState().value == null) {
+        if (!phoneAuto && model.calibration.collectAsState().value == null) {
             Card { Text("보정하지 않은 값이에요. 정확한 측정을 위해 먼저 [보정]에서 블랙·그레이·화이트 카드로 보정해 주세요.", color = C.warn, fontSize = 13.sp) }
         }
     }

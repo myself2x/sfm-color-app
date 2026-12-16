@@ -31,6 +31,8 @@ data class CamSettings(
     val awbMode: Int = CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
     val manualFocus: Boolean = false,
     val focusDiopters: Float = 3f,
+    /** Let the phone handle exposure, white balance and image processing like its own camera app. */
+    val phoneAuto: Boolean = false,
 ) {
     companion object {
         /** Shutter times that stay in step with 60 Hz mains lighting (light flickers at 120 Hz). */
@@ -196,6 +198,17 @@ class CameraController(private val context: Context, val info: DeviceInfo) {
 
     private fun applyCommon(b: CaptureRequest.Builder, forRaw: Boolean) {
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        if (settings.phoneAuto) {
+            // Same look as the phone's own camera: automatic exposure, white balance and processing.
+            b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+            b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_AUTO)
+            b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+            b.set(
+                CaptureRequest.CONTROL_AF_MODE,
+                if (afLocked) CameraMetadata.CONTROL_AF_MODE_AUTO else CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+            )
+            return
+        }
         val manual = settings.manualExposure && info.manualSensor
         if (manual) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)

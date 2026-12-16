@@ -81,6 +81,8 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
     val camSettings = MutableStateFlow(store.camSettings)
     val roi = MutableStateFlow(Roi.CENTER.copy(size = store.roiSize))
     val autoMeasure = MutableStateFlow(true)
+    /** 폰 자동 mode: the phone's own processing, no calibration. Kept apart from calibrated records. */
+    val phoneAuto = MutableStateFlow(false)
 
     private val _live = MutableStateFlow<LiveReading?>(null)
     val live: StateFlow<LiveReading?> = _live
@@ -115,8 +117,18 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
     fun setSettings(s: CamSettings) {
         camSettings.value = s
         store.camSettings = s
-        camera.updateSettings(s)
+        camera.updateSettings(s.copy(phoneAuto = phoneAuto.value))
     }
+
+    fun setPhoneAuto(on: Boolean) {
+        if (phoneAuto.value == on) return
+        phoneAuto.value = on
+        camera.updateSettings(camSettings.value.copy(phoneAuto = on))
+        resetToLive()
+    }
+
+    private fun toLab(rgb: Rgb): Lab =
+        if (phoneAuto.value) ColorMath.xyzToLab(ColorMath.linearSrgbToXyzD50(rgb)) else pipeline.previewToLab(rgb)
 
     fun setRoi(r: Roi) {
         roi.value = r.copy(
@@ -136,6 +148,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
     }
 
     private fun calWarnings(): List<Warn> {
+        if (phoneAuto.value) return emptyList()
         val cal = calibration.value ?: return listOf(Warn.NO_CAL)
         val out = mutableListOf<Warn>()
         val m = camera.meta.value
@@ -174,13 +187,13 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         if (st.glareFraction > 0.03) out += Warn.GLARE
         if (st.chromaSpread > 0.035) out += Warn.UNEVEN
         val s = camSettings.value
-        if (s.manualExposure && info.manualSensor && !CamSettings.isFlickerSafe(s.exposureNs)) out += Warn.SHUTTER
+        if (!phoneAuto.value && s.manualExposure && info.manualSensor && !CamSettings.isFlickerSafe(s.exposureNs)) out += Warn.SHUTTER
         return out
     }
 
     private fun onFrame(frame: YuvFrame) {
         val st = frame.area(roi.value, info.sensorOrientation)
-        val lab = pipeline.previewToLab(st.rgb)
+        val lab = toLab(st.rgb)
         val last = history.lastOrNull()?.second
         val sceneStill = last != null && ColorMath.deltaE76(last, lab) < 1.5
         // A flicker warning needs both stripes in this frame and stripes that change between frames.
@@ -226,7 +239,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
     }
 
     private suspend fun measureArea(area: Roi, liveNow: LiveReading): MeasureResult {
-        val frames = camera.captureRaw(3)
+        val frames = if (phoneAuto.value) emptyList() else camera.captureRaw(3)
         val meta = camera.meta.value
         if (frames.isEmpty()) {
             val labs = history.map { it.second }
@@ -251,9 +264,11 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
 
     fun saveResult(source: String, r: MeasureResult) {
         val cal = calibration.value
+        val auto = phoneAuto.value && !r.raw
         val entry = LogEntry(
-            time = r.time, source = source, hex = r.hex, lab = r.lab, name = r.name,
-            calibration = cal?.kind?.label ?: "보정 없음", raw = r.raw, iso = r.iso, exposureNs = r.exposureNs,
+            time = r.time, source = if (auto) "$source · 폰 자동" else source, hex = r.hex, lab = r.lab, name = r.name,
+            calibration = if (auto) "폰 자동 (보정 없음)" else cal?.kind?.label ?: "보정 없음",
+            raw = r.raw, iso = r.iso, exposureNs = r.exposureNs,
             warnings = r.warnings.joinToString(" / ") { it.text },
             diag = r.diag,
         )
@@ -313,7 +328,11 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
      */
     fun buildCalibration(samples: List<PatchSample>): Pair<Calibration?, String?> {
         val t = cardTargets.value
-        val kind = if (samples.size >= 3) CalKind.THREE else CalKind.GRAY1
+        val kind = when {
+            samples.size >= 3 -> CalKind.THREE
+            samples.size == 2 -> CalKind.TWO
+            else -> CalKind.GRAY1
+        }
         val sorted = samples.sortedBy { it.level }
         if (sorted.any { it.clip > 0.01 }) return null to "카드가 하얗게 날아갔어요. 노출을 낮추거나 조명을 멀리 두고 다시 해 주세요."
         if (sorted.any { it.level < 0.003 }) return null to "카드가 너무 어둡게 찍혔어요. 노출을 올려 주세요."
@@ -328,6 +347,13 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
             targets = listOf(t.blackY, t.grayY, t.whiteY)
             names = listOf("블랙", "그레이", "화이트")
             targetLs = listOf(t.blackL, t.grayL, t.whiteL)
+        } else if (kind == CalKind.TWO) {
+            if (sorted[1].level < sorted[0].level * 1.8) {
+                return null to "그레이와 화이트 카드를 구분하지 못했어요. 두 장이 각각 측정 박스 안에 들어오게 놓아 주세요."
+            }
+            targets = listOf(t.grayY, t.whiteY)
+            names = listOf("그레이", "화이트")
+            targetLs = listOf(t.grayL, t.whiteL)
         } else {
             targets = listOf(t.grayY)
             names = listOf("그레이")
