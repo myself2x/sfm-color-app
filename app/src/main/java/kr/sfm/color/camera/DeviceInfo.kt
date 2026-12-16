@@ -79,7 +79,8 @@ data class DeviceInfo(
             val yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty()
             val targetRatio = rawSize?.let { it.width.toDouble() / it.height } ?: (4.0 / 3.0)
             fun ratioOk(s: Size) = abs(s.width.toDouble() / s.height - targetRatio) < 0.02
-            val preview = previewSizes.filter { ratioOk(it) && it.width <= 1920 }
+            // Preview streams must stay within 1920x1080 so preview + analysis + RAW is a guaranteed combination.
+            val preview = previewSizes.filter { ratioOk(it) && it.width <= 1440 && it.height <= 1080 }
                 .maxByOrNull { it.width * it.height }
                 ?: previewSizes.minByOrNull { abs(it.width - 1440) } ?: Size(1440, 1080)
             val analysis = yuvSizes.filter { ratioOk(it) && it.width >= 600 }
