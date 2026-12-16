@@ -1,7 +1,8 @@
 package kr.sfm.color.ui
 
-import android.view.SurfaceHolder
-import android.view.SurfaceView
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -38,20 +39,31 @@ fun CameraPreview(
     Box(modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(14.dp))) {
         AndroidView(
             factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(h: SurfaceHolder) {
-                            h.setFixedSize(size.width, size.height)
+                // TextureView: in a portrait app the camera frame is drawn upright and fills the view
+                // exactly when the view has the frame's (rotated) aspect ratio, so screen = sensor area.
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            st.setDefaultBufferSize(size.width, size.height)
+                            val sf = Surface(st)
+                            surface = sf
+                            camera.attachPreview(sf)
                         }
 
-                        override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hh: Int) {
-                            if (w == size.width && hh == size.height) camera.attachPreview(h.surface)
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            st.setDefaultBufferSize(size.width, size.height)
                         }
 
-                        override fun surfaceDestroyed(h: SurfaceHolder) {
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             camera.detachPreview()
+                            surface?.release()
+                            surface = null
+                            return true
                         }
-                    })
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize(),
