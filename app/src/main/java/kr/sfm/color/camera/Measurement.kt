@@ -19,6 +19,8 @@ data class AreaStats(
     /** Fraction of small bright spots well above the median (gloss / reflections). */
     val glareFraction: Double,
     val meanLevel: Double,
+    /** Spread of colour (chromaticity) inside the area: high when several colours are mixed. */
+    val chromaSpread: Double = 0.0,
 )
 
 /** Turn a portrait-screen point into a normalised sensor point. */
@@ -52,29 +54,39 @@ internal object Trim {
     fun stats(
         r: FloatArray, g: FloatArray, b: FloatArray, n: Int, clipCount: Int, totalPixels: Int,
     ): AreaStats {
-        if (n == 0) return AreaStats(Rgb(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0)
+        if (n == 0) return AreaStats(Rgb(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0, 0.0)
         val lum = FloatArray(n) { 0.2126f * r[it] + 0.7152f * g[it] + 0.0722f * b[it] }
         val order = (0 until n).sortedBy { lum[it] }
         val median = lum[order[n / 2]].toDouble()
         val lo = (n * 0.1).toInt()
         val hi = (n * 0.9).toInt().coerceAtLeast(lo + 1)
         var sr = 0.0; var sg = 0.0; var sb = 0.0; var sl = 0.0; var sll = 0.0
+        var cr = 0.0; var cg = 0.0; var crr = 0.0; var cgg = 0.0
         for (k in lo until hi) {
             val i = order[k]
             sr += r[i]; sg += g[i]; sb += b[i]
             sl += lum[i]; sll += lum[i].toDouble() * lum[i]
+            val sum = (r[i] + g[i] + b[i]).toDouble().coerceAtLeast(1e-6)
+            val x = r[i] / sum; val y = g[i] / sum
+            cr += x; cg += y; crr += x * x; cgg += y * y
         }
         val m = (hi - lo).toDouble()
         val meanL = sl / m
         val variance = (sll / m - meanL * meanL).coerceAtLeast(0.0)
+        val cm = (hi - lo).toDouble()
+        val chroma = kotlin.math.sqrt(
+            ((crr / cm - (cr / cm) * (cr / cm)).coerceAtLeast(0.0)) + ((cgg / cm - (cg / cm) * (cg / cm)).coerceAtLeast(0.0)),
+        )
+        // Gloss shows up as spots far brighter than the fabric itself, not as normal weave texture.
         var glare = 0
-        if (median > 1e-6) for (i in 0 until n) if (lum[i] > median * 1.6) glare++
+        if (median > 1e-6) for (i in 0 until n) if (lum[i] > median * 2.5) glare++
         return AreaStats(
             rgb = Rgb(sr / m, sg / m, sb / m),
             clipFraction = clipCount.toDouble() / totalPixels.coerceAtLeast(1),
             unevenness = if (meanL > 1e-6) kotlin.math.sqrt(variance) / meanL else 0.0,
             glareFraction = glare.toDouble() / n,
             meanLevel = meanL,
+            chromaSpread = chroma,
         )
     }
 }

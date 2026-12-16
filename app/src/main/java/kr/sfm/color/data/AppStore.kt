@@ -24,12 +24,13 @@ data class LogEntry(
     val iso: Int,
     val exposureNs: Long,
     val warnings: String,
+    val diag: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("t", time).put("src", source).put("hex", hex)
         .put("l", lab.l).put("a", lab.a).put("b", lab.b)
         .put("name", name).put("cal", calibration).put("raw", raw)
-        .put("iso", iso).put("exp", exposureNs).put("warn", warnings)
+        .put("iso", iso).put("exp", exposureNs).put("warn", warnings).put("diag", diag)
 
     companion object {
         fun fromJson(o: JSONObject) = LogEntry(
@@ -37,6 +38,7 @@ data class LogEntry(
             lab = Lab(o.getDouble("l"), o.getDouble("a"), o.getDouble("b")),
             name = o.optString("name"), calibration = o.optString("cal"), raw = o.optBoolean("raw"),
             iso = o.optInt("iso"), exposureNs = o.optLong("exp"), warnings = o.optString("warn"),
+            diag = o.optString("diag"),
         )
     }
 }
@@ -110,7 +112,7 @@ class AppStore(private val context: Context) {
 
     fun logCsv(entries: List<LogEntry>): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.KOREA)
-        val sb = StringBuilder("시간,방식,HEX,L,a,b,C,h,색이름,보정,RAW,ISO,셔터,경고\n")
+        val sb = StringBuilder("시간,방식,HEX,L,a,b,C,h,색이름,보정,RAW,ISO,셔터,경고,진단\n")
         entries.forEach { e ->
             sb.append(fmt.format(Date(e.time))).append(',')
                 .append(e.source).append(',').append(e.hex).append(',')
@@ -118,7 +120,8 @@ class AppStore(private val context: Context) {
                 .append(e.name).append(',').append(e.calibration).append(',')
                 .append(if (e.raw) "Y" else "N").append(',')
                 .append(e.iso).append(',').append(CamSettings.shutterLabel(e.exposureNs)).append(',')
-                .append('"').append(e.warnings.replace("\"", "'")).append('"').append('\n')
+                .append('"').append(e.warnings.replace("\"", "'")).append('"').append(',')
+                .append(e.diag).append('\n')
         }
         return sb.toString()
     }

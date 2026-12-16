@@ -64,6 +64,8 @@ data class MeasureResult(
     val iso: Int,
     val exposureNs: Long,
     val time: Long = System.currentTimeMillis(),
+    /** Raw numbers behind the warnings, kept in the log for tuning. */
+    val diag: String = "",
 )
 
 enum class Phase { LIVE, CAPTURING, RESULT }
@@ -152,7 +154,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         prevProfile = prof
         if (prev == null || prev.size != prof.size || prof.isEmpty() || !sceneStill) {
             flickerScore *= 0.8
-            return flickerScore > 0.006
+            return flickerScore > 0.012
         }
         var mean = 0.0
         for (i in prof.indices) mean += prof[i] - prev[i]
@@ -161,7 +163,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         for (i in prof.indices) { val d = prof[i] - prev[i] - mean; sq += d * d }
         val rms = kotlin.math.sqrt(sq / prof.size)
         flickerScore = flickerScore * 0.7 + rms * 0.3
-        return flickerScore > 0.006
+        return flickerScore > 0.012
     }
 
     private fun statWarnings(st: AreaStats, banding: Double): List<Warn> {
@@ -169,8 +171,8 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         if (st.clipFraction > 0.01) out += Warn.CLIP
         if (st.meanLevel < 0.012) out += Warn.DARK
         if (banding > 0.0) out += Warn.BANDING
-        if (st.glareFraction > 0.02) out += Warn.GLARE
-        if (st.unevenness > 0.12) out += Warn.UNEVEN
+        if (st.glareFraction > 0.03) out += Warn.GLARE
+        if (st.chromaSpread > 0.035) out += Warn.UNEVEN
         val s = camSettings.value
         if (s.manualExposure && info.manualSensor && !CamSettings.isFlickerSafe(s.exposureNs)) out += Warn.SHUTTER
         return out
@@ -182,7 +184,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         val last = history.lastOrNull()?.second
         val sceneStill = last != null && ColorMath.deltaE76(last, lab) < 1.5
         // A flicker warning needs both stripes in this frame and stripes that change between frames.
-        val banding = if (updateFlicker(frame, sceneStill) && frame.banding() > 0.008) 1.0 else 0.0
+        val banding = if (updateFlicker(frame, sceneStill) && frame.banding() > 0.012) 1.0 else 0.0
         val warnings = statWarnings(st, banding) + calWarnings()
         val now = SystemClock.elapsedRealtime()
         history.addLast(now to lab)
@@ -237,7 +239,13 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
             val lab = pipeline.rawToLab(cam, frames.first().asShotNeutral)
             val w = (liveNow.warnings.filter { it != Warn.CLIP } +
                 (if (stats.any { it.clipFraction > 0.005 }) listOf(Warn.CLIP) else emptyList())).distinct()
-            MeasureResult(lab, hexOf(lab), KsColorName.of(lab), true, frames.size, w, frames.first().iso, frames.first().exposureNs)
+            val st0 = stats.first()
+            MeasureResult(
+                lab, hexOf(lab), KsColorName.of(lab), true, frames.size, w, frames.first().iso, frames.first().exposureNs,
+                diag = "glare=%.3f chroma=%.4f lumCV=%.3f clip=%.4f flicker=%.4f".format(
+                    st0.glareFraction, st0.chromaSpread, st0.unevenness, st0.clipFraction, flickerScore,
+                ),
+            )
         }
     }
 
@@ -247,6 +255,7 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
             time = r.time, source = source, hex = r.hex, lab = r.lab, name = r.name,
             calibration = cal?.kind?.label ?: "보정 없음", raw = r.raw, iso = r.iso, exposureNs = r.exposureNs,
             warnings = r.warnings.joinToString(" / ") { it.text },
+            diag = r.diag,
         )
         val list = listOf(entry) + log.value
         log.value = list
@@ -392,8 +401,8 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
                 val lab = pipeline.rawToLab(st.rgb, frame.asShotNeutral)
                 val w = mutableListOf<Warn>()
                 if (st.clipFraction > 0.005) w += Warn.CLIP
-                if (st.glareFraction > 0.02) w += Warn.GLARE
-                if (st.unevenness > 0.12) w += Warn.UNEVEN
+                if (st.glareFraction > 0.03) w += Warn.GLARE
+                if (st.chromaSpread > 0.035) w += Warn.UNEVEN
                 w += calWarnings().filter { it != Warn.CAL_CHANGED }
                 MeasureResult(lab, hexOf(lab), KsColorName.of(lab), true, 1, w, frame.iso, frame.exposureNs)
             }
