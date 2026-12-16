@@ -83,6 +83,23 @@ class YuvFrame(
         return if (mean < 8) 0.0 else sqrt(sq / count) / mean
     }
 
+    /** Mean brightness of each sensor row in the central band, divided by the overall mean. */
+    fun rowProfile(): DoubleArray {
+        val x0 = width * 2 / 5; val x1 = width * 3 / 5
+        val rows = DoubleArray(height)
+        var total = 0.0
+        for (yy in 0 until height) {
+            var sum = 0
+            for (x in x0 until x1) sum += lum(x, yy)
+            rows[yy] = sum.toDouble() / (x1 - x0)
+            total += rows[yy]
+        }
+        val mean = total / height
+        if (mean < 8) return DoubleArray(0)
+        for (i in rows.indices) rows[i] /= mean
+        return rows
+    }
+
     companion object {
         fun from(image: Image, srgbCurve: Boolean): YuvFrame {
             val w = image.width; val h = image.height

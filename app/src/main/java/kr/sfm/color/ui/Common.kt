@@ -112,7 +112,7 @@ fun Pill(text: String, tone: Tone = Tone.NEUTRAL, dot: Boolean = false, onClick:
             Box(Modifier.size(7.dp).background(fg, CircleShape))
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, color = fg, fontSize = 12.sp)
+        Text(text, color = fg, fontSize = 12.sp, maxLines = 1, softWrap = false)
     }
 }
 

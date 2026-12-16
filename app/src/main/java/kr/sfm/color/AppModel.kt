@@ -36,7 +36,7 @@ import kr.sfm.color.ui.Help
 enum class Warn(val text: String, val help: Help, val blocking: Boolean) {
     CLIP("너무 밝아요 (하얗게 날아감)", Help.CLIP, true),
     DARK("너무 어두워요", Help.DARK, false),
-    BANDING("조명 깜빡임(줄무늬) 감지", Help.FLICKER, true),
+    BANDING("조명 깜빡임(줄무늬) 감지", Help.FLICKER, false),
     GLARE("광택·반사가 있어요", Help.GLARE, false),
     UNEVEN("색이 고르지 않아요", Help.UNEVEN, false),
     NO_CAL("보정하지 않았어요", Help.CALIBRATE, false),
@@ -96,6 +96,8 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
     private val history = ArrayDeque<Pair<Long, Lab>>()
     private var labAtResult: Lab? = null
     private var captureJob: Job? = null
+    private var prevProfile: DoubleArray? = null
+    private var flickerScore = 0.0
 
     init {
         camera.updateSettings(camSettings.value)
@@ -140,11 +142,33 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
         return out
     }
 
+    /**
+     * Flicker bands move or pulse from frame to frame while object edges stay put, so compare the
+     * row-brightness profile with the previous frame. Only counts while the scene itself is still.
+     */
+    private fun updateFlicker(frame: YuvFrame, sceneStill: Boolean): Boolean {
+        val prof = frame.rowProfile()
+        val prev = prevProfile
+        prevProfile = prof
+        if (prev == null || prev.size != prof.size || prof.isEmpty() || !sceneStill) {
+            flickerScore *= 0.8
+            return flickerScore > 0.006
+        }
+        var mean = 0.0
+        for (i in prof.indices) mean += prof[i] - prev[i]
+        mean /= prof.size
+        var sq = 0.0
+        for (i in prof.indices) { val d = prof[i] - prev[i] - mean; sq += d * d }
+        val rms = kotlin.math.sqrt(sq / prof.size)
+        flickerScore = flickerScore * 0.7 + rms * 0.3
+        return flickerScore > 0.006
+    }
+
     private fun statWarnings(st: AreaStats, banding: Double): List<Warn> {
         val out = mutableListOf<Warn>()
         if (st.clipFraction > 0.01) out += Warn.CLIP
         if (st.meanLevel < 0.012) out += Warn.DARK
-        if (banding > 0.012) out += Warn.BANDING
+        if (banding > 0.0) out += Warn.BANDING
         if (st.glareFraction > 0.02) out += Warn.GLARE
         if (st.unevenness > 0.12) out += Warn.UNEVEN
         val s = camSettings.value
@@ -154,8 +178,11 @@ class AppModel(context: Context, val info: DeviceInfo, private val scope: Corout
 
     private fun onFrame(frame: YuvFrame) {
         val st = frame.area(roi.value, info.sensorOrientation)
-        val banding = frame.banding()
         val lab = pipeline.previewToLab(st.rgb)
+        val last = history.lastOrNull()?.second
+        val sceneStill = last != null && ColorMath.deltaE76(last, lab) < 1.5
+        // A flicker warning needs both stripes in this frame and stripes that change between frames.
+        val banding = if (updateFlicker(frame, sceneStill) && frame.banding() > 0.008) 1.0 else 0.0
         val warnings = statWarnings(st, banding) + calWarnings()
         val now = SystemClock.elapsedRealtime()
         history.addLast(now to lab)

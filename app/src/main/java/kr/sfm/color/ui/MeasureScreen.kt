@@ -69,10 +69,12 @@ fun MeasureHeader(model: AppModel, onCalibrate: () -> Unit, onCamera: () -> Unit
         when {
             cal == null -> Pill("보정 필요", Tone.BAD, dot = true, onClick = onCalibrate)
             Warn.CAL_CHANGED in w || Warn.CAL_OLD in w -> Pill("다시 보정", Tone.WARN, dot = true, onClick = onCalibrate)
-            else -> Pill("${cal!!.kind.label.take(8)} · ΔE %.1f".format(cal!!.meanCheckDeltaE), Tone.OK, dot = true, onClick = onCalibrate)
+            else -> Pill((if (cal!!.kind == kr.sfm.color.color.CalKind.THREE) "3점" else "1점") + " 보정 · ΔE %.1f".format(cal!!.meanCheckDeltaE), Tone.OK, dot = true, onClick = onCalibrate)
         }
-        val shutter = CamSettings.shutterLabel(if (meta.exposureNs > 0) meta.exposureNs else settings.exposureNs)
-        Pill("ISO ${meta.iso} · $shutter" + if (model.info.raw) " · RAW" else "", onClick = onCamera)
+        val manual = settings.manualExposure && model.info.manualSensor
+        val iso = if (manual) settings.iso else meta.iso
+        val shutter = CamSettings.shutterLabel(if (manual || meta.exposureNs <= 0) settings.exposureNs else meta.exposureNs)
+        Pill("ISO $iso · $shutter" + if (model.info.raw) " · RAW" else "", onClick = onCamera)
     }
 }
 
